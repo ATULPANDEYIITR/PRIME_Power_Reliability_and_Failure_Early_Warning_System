@@ -1,0 +1,74 @@
+name: Apply validated PRIME payload
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.prime-payload/**'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'chore: stage PRIME implementation payload'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the staged revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Reassemble and safely extract the validated source archive
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import tarfile
+          root = Path.cwd().resolve()
+          payload = Path('.prime-payload')
+          archive_path = Path('/tmp/prime-source-bundle.tar.xz')
+          with archive_path.open('wb') as output:
+              for part in sorted(payload.glob('part-*')):
+                  output.write(part.read_bytes())
+          with tarfile.open(archive_path, 'r:xz') as archive:
+              for member in archive.getmembers():
+                  relative = Path(member.name)
+                  if relative.is_absolute() or '..' in relative.parts:
+                      raise SystemExit(f'Unsafe archive path: {member.name}')
+                  target = (root / relative).resolve()
+                  if target != root and root not in target.parents:
+                      raise SystemExit(f'Archive path escaped worktree: {member.name}')
+                  if member.isdir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  elif member.isfile():
+                      source = archive.extractfile(member)
+                      if source is None:
+                          raise SystemExit(f'Unable to read archive member: {member.name}')
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with target.open('wb') as destination:
+                          destination.write(source.read())
+                  else:
+                      raise SystemExit(f'Unsupported archive entry: {member.name}')
+          PY
+          rm -rf .prime-payload
+          rm -f /tmp/prime-source-bundle.tar.xz
+      - name: Install and test the application
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[test]'
+          python -m pip check
+          python -m compileall -q src tests main.py
+          node --check web/app.js
+          python -m pytest -q
+      - name: Commit and publish the validated implementation
+        run: |
+          rm -f .github/workflows/apply-prime-payload.yml
+          git add --all
+          git diff --cached --check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'feat: deliver PRIME power reliability platform'
+          git push origin "HEAD:${GITHUB_REF_NAME}"

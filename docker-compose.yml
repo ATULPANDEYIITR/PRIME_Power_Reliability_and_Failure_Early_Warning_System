@@ -1,0 +1,39 @@
+services:
+  prime:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: prime-power-reliability:1.0.0
+    container_name: prime-power-reliability
+    restart: unless-stopped
+    environment:
+      PRIME_HOST: 0.0.0.0
+      PRIME_PORT: 8000
+      PRIME_RELOAD: "false"
+      PRIME_DATABASE_PATH: /app/data/prime.db
+      PRIME_DEMO_MODE: ${PRIME_DEMO_MODE:-true}
+      PRIME_AUTH_USERNAME: ${PRIME_AUTH_USERNAME:-}
+      PRIME_AUTH_PASSWORD: ${PRIME_AUTH_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - prime-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  prime-data:
+    name: prime-power-reliability-data

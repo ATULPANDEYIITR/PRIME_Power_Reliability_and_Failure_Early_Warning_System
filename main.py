@@ -1,10 +1,16 @@
-"""
-PRIME_Power_Reliability_and_Failure_Early_Warning_System
-"""
+"""Run the PRIME API and dashboard with Uvicorn."""
 
-def main():
-    print("Project initialized successfully.")
+import os
+
+import uvicorn
+
+from prime.api import app
 
 
 if __name__ == "__main__":
-    main()
+    uvicorn.run(
+        app,
+        host=os.getenv("PRIME_HOST", "127.0.0.1"),
+        port=int(os.getenv("PRIME_PORT", "8000")),
+        reload=os.getenv("PRIME_RELOAD", "false").lower() == "true",
+    )

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07111f">
+  <meta name="description" content="PRIME power reliability intelligence dashboard for asset condition monitoring and early-warning operations.">
+  <title>PRIME | Power Reliability Intelligence</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="/" aria-label="PRIME home">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span class="brand-copy"><strong>PRIME</strong><small>POWER INTELLIGENCE</small></span>
+      </a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="nav-list">
+        <button class="nav-link active" data-view="overview" aria-label="Overview"><span class="nav-icon">◫</span><span>Overview</span><span class="nav-pip"></span></button>
+        <button class="nav-link" data-view="assets" aria-label="Asset fleet"><span class="nav-icon">▦</span><span>Asset fleet</span><span class="nav-count" id="nav-asset-count">—</span></button>
+        <button class="nav-link" data-view="alerts" aria-label="Alert centre"><span class="nav-icon">⌁</span><span>Alert centre</span><span class="nav-count alert-count" id="nav-alert-count">—</span></button>
+      </nav>
+      <div class="sidebar-divider"></div>
+      <div class="workspace-label">OPERATIONS</div>
+      <div class="site-selector"><span class="site-dot"></span><span><small>MONITORING SCOPE</small><strong>All operating sites</strong></span><span class="chevron">⌄</span></div>
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-status">
+        <div class="status-line"><span class="pulse-dot"></span><strong>Systems operational</strong></div>
+        <p>Telemetry pipeline connected</p>
+        <div class="status-foot"><span>API STATUS</span><span id="api-status">CHECKING</span></div>
+      </div>
+      <div class="profile-row"><div class="profile-avatar">PO</div><div><strong>Power Operations</strong><small>Control room workspace</small></div><span class="profile-menu">···</span></div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumb"><span>PRIME</span><span class="crumb-sep">/</span><strong id="breadcrumb-current">Overview</strong></div>
+        <div class="topbar-actions"><div class="live-state"><span class="pulse-dot"></span>LIVE MONITORING</div><span class="topbar-divider"></span><span class="clock-label" id="current-date">—</span><button class="icon-button" id="refresh-button" aria-label="Refresh dashboard" title="Refresh dashboard">↻</button><button class="primary-button" id="open-ingest">＋ <span>Ingest telemetry</span></button></div>
+      </header>
+
+      <section class="page-heading">
+        <div><div class="eyebrow">POWER SYSTEMS / COMMAND OVERVIEW</div><h1 id="page-title">Reliability overview<span class="heading-period">.</span></h1><p id="page-subtitle">A live view of asset health, operating exposure and emerging failure signals.</p></div>
+        <div class="heading-meta"><span class="meta-label">LAST DATA UPDATE</span><strong id="last-updated">Awaiting telemetry</strong><span class="meta-sub">All timestamps shown in local browser time</span></div>
+      </section>
+
+      <section class="view-panel active" id="view-overview" aria-label="Reliability overview">
+        <div class="kpi-grid" id="kpi-grid">
+          <article class="kpi-card"><div class="kpi-top"><span>MONITORED ASSETS</span><span class="kpi-icon icon-blue">▦</span></div><div class="kpi-value" id="kpi-assets">—</div><div class="kpi-foot"><span class="kpi-dot blue"></span>Across operating sites</div></article>
+          <article class="kpi-card"><div class="kpi-top"><span>ASSETS AT RISK</span><span class="kpi-icon icon-amber">⌁</span></div><div class="kpi-value" id="kpi-risk">—</div><div class="kpi-foot"><span class="kpi-dot amber"></span>High or critical condition</div></article>
+          <article class="kpi-card"><div class="kpi-top"><span>AVERAGE RISK INDEX</span><span class="kpi-icon icon-violet">◌</span></div><div class="kpi-value"><span id="kpi-average">—</span><small class="value-unit">/ 100</small></div><div class="kpi-foot"><span class="kpi-dot violet"></span>Rule-based condition score</div></article>
+          <article class="kpi-card"><div class="kpi-top"><span>ACTIVE ALERTS</span><span class="kpi-icon icon-red">!</span></div><div class="kpi-value" id="kpi-alerts">—</div><div class="kpi-foot"><span class="kpi-dot red"></span>Require operator review</div></article>
+        </div>
+
+        <div class="overview-grid">
+          <article class="panel trend-panel">
+            <div class="panel-header"><div><div class="panel-kicker">CONDITION MONITORING</div><h2>Fleet risk trajectory</h2><p>Risk index across recent telemetry observations</p></div><div class="range-switch" role="group" aria-label="Trend time range"><button class="range-button active" data-hours="24" aria-pressed="true">24H</button><button class="range-button" data-hours="168" aria-pressed="false">7D</button><button class="range-button" data-hours="720" aria-pressed="false">30D</button></div></div>
+            <div class="chart-legend"><span><i class="legend-line cyan"></i>Average risk index</span><span><i class="legend-line amber"></i>Watch threshold · 25</span></div>
+            <div class="chart-wrap"><svg id="risk-chart" viewBox="0 0 760 230" role="img" aria-label="Average fleet risk index over time"><text x="380" y="115" text-anchor="middle" class="chart-empty">Loading risk history…</text></svg></div>
+            <div class="chart-foot"><span>LOWER RISK <strong>0</strong></span><span>WATCH <strong>25</strong></span><span>HIGH <strong>50</strong></span><span>CRITICAL <strong>75+</strong></span></div>
+          </article>
+          <article class="panel distribution-panel">
+            <div class="panel-header"><div><div class="panel-kicker">FLEET HEALTH</div><h2>Condition distribution</h2><p>Latest assessment by asset</p></div><span class="panel-more">···</span></div>
+            <div class="distribution-body"><div class="donut-wrap"><div class="donut" id="risk-donut"><div class="donut-center"><strong id="donut-total">—</strong><span>ASSETS</span></div></div></div><div class="distribution-legend" id="risk-legend"><div class="legend-row"><i class="risk-dot normal"></i><span>Normal</span><strong>—</strong></div><div class="legend-row"><i class="risk-dot watch"></i><span>Watch</span><strong>—</strong></div><div class="legend-row"><i class="risk-dot high"></i><span>High</span><strong>—</strong></div><div class="legend-row"><i class="risk-dot critical"></i><span>Critical</span><strong>—</strong></div></div></div>
+            <div class="distribution-note"><span class="note-indicator"></span><span id="distribution-note">Condition profile is calculated from the latest reading for each asset.</span></div>
+          </article>
+        </div>
+
+        <div class="content-grid">
+          <article class="panel fleet-panel">
+            <div class="panel-header"><div><div class="panel-kicker">ASSET INTELLIGENCE</div><h2>Priority asset watchlist</h2><p>Assets ranked by latest condition risk</p></div><button class="text-button" data-open-view="assets">View all assets <span>↗</span></button></div>
+            <div class="table-scroll"><table><thead><tr><th>ASSET / LOCATION</th><th>ASSET TYPE</th><th>RISK INDEX</th><th>CONDITION</th><th>LAST UPDATE</th><th></th></tr></thead><tbody id="priority-assets"><tr><td colspan="6" class="table-empty">Loading asset intelligence…</td></tr></tbody></table></div>
+          </article>
+          <article class="panel alerts-panel">
+            <div class="panel-header"><div><div class="panel-kicker">EARLY WARNING</div><h2>Recent alerts</h2><p>Conditions requiring attention</p></div><button class="text-button" data-open-view="alerts">View all <span>↗</span></button></div>
+            <div class="alert-list" id="recent-alerts"><div class="alert-empty">Loading alert activity…</div></div>
+          </article>
+        </div>
+        <div class="disclaimer-line"><span class="info-icon">i</span><span>DEMONSTRATION DATASET</span><p>Sample telemetry is illustrative. The risk index is an explainable rule-based indicator, not a calibrated probability of failure or a substitute for protection systems.</p></div>
+      </section>
+
+      <section class="view-panel" id="view-assets" aria-label="Asset fleet">
+        <div class="panel fleet-panel full-panel"><div class="panel-header fleet-toolbar"><div><div class="panel-kicker">REGISTERED EQUIPMENT</div><h2>Asset fleet</h2><p>Condition status and latest operating measurements</p></div><div class="table-tools"><label class="search-box"><span>⌕</span><input id="asset-search" type="search" placeholder="Search assets or sites" aria-label="Search assets"></label><select id="asset-filter" aria-label="Filter asset condition"><option value="ALL">All conditions</option><option value="NORMAL">Normal</option><option value="WATCH">Watch</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ASSET / LOCATION</th><th>ASSET TYPE</th><th>CAPACITY</th><th>TEMPERATURE</th><th>VIBRATION</th><th>RISK INDEX</th><th>CONDITION</th></tr></thead><tbody id="all-assets"><tr><td colspan="7" class="table-empty">Loading asset fleet…</td></tr></tbody></table></div><div class="table-bottom"><span id="asset-table-count">—</span><span>Sorted by highest risk</span></div></div>
+      </section>
+
+      <section class="view-panel" id="view-alerts" aria-label="Alert centre">
+        <div class="alert-page-heading"><div><div class="panel-kicker">OPERATOR ACTION QUEUE</div><h2>Alert centre</h2><p>Active and resolved condition events generated from telemetry.</p></div><div class="alert-summary-chip"><span class="pulse-dot"></span><strong id="alert-page-count">—</strong><span>active alerts</span></div></div>
+        <div class="panel alert-table-panel"><div class="panel-header"><div><h2>Alert activity</h2><p>Alerts are grouped by active asset condition and resolve when subsequent readings return below the high-risk threshold.</p></div><select id="alert-filter" aria-label="Filter alert status"><option value="ACTIVE">Active alerts</option><option value="ALL">All alert history</option></select></div><div class="alert-page-list" id="all-alerts"><div class="alert-empty">Loading alert activity…</div></div></div>
+        <div class="disclaimer-line"><span class="info-icon">i</span><span>OPERATOR GUIDANCE</span><p>Alert priorities are screening signals. Confirm all conditions against approved site procedures, protection-system indications and engineering limits.</p></div>
+      </section>
+      <footer class="footer"><span>PRIME <b>·</b> POWER RELIABILITY INTELLIGENCE</span><span>VERSION 1.0.0 <b>·</b> BUILT FOR OPERATIONAL CLARITY</span></footer>
+    </main>
+
+    <aside class="inspector" aria-label="Selected asset intelligence">
+      <div class="inspector-top"><div><div class="panel-kicker">ASSET INSPECTOR</div><h2>Condition detail</h2></div><span class="inspector-live"><i></i> LIVE</span></div>
+      <div id="asset-inspector" class="inspector-content"><div class="inspector-placeholder"><span class="placeholder-mark">⌁</span><strong>Asset intelligence</strong><p>Select an asset from the watchlist to inspect its latest condition and contributing signals.</p></div></div>
+      <div class="inspector-bottom"><div class="inspector-bottom-title">SCORING FRAMEWORK</div><p>Temperature 30% · Vibration 30% · Voltage 20% · Load 20%</p><span>Transparent weighted condition index</span><button class="method-link" id="methodology-link">How scoring works <span>↗</span></button></div>
+    </aside>
+  </div>
+
+  <dialog class="modal" id="ingest-dialog" aria-labelledby="ingest-title">
+    <form id="ingest-form" class="modal-form">
+      <div class="modal-heading"><div><div class="panel-kicker">TELEMETRY PIPELINE</div><h2 id="ingest-title">Ingest asset telemetry</h2><p>Submit a measurement to calculate condition risk and update alerts.</p></div><button type="button" class="modal-close" id="close-ingest" aria-label="Close dialog">×</button></div>
+      <label>Asset<select id="telemetry-asset" name="asset_id" required></select></label>
+      <div class="form-grid"><label>Temperature <span>°C</span><input name="temperature_c" type="number" min="0" max="250" step="0.1" value="72" required></label><label>Vibration <span>mm/s</span><input name="vibration_mm_s" type="number" min="0" max="100" step="0.01" value="2.2" required></label><label>Voltage <span>kV</span><input name="voltage_kv" type="number" min="0" max="1000" step="0.01" value="220" required></label><label>Operating load <span>MW</span><input name="load_mw" type="number" min="0" max="5000" step="0.1" value="180" required></label></div>
+      <div class="form-note"><span>i</span>Use measurements in the units shown. The selected asset's ratings are used to calculate voltage deviation and loading.</div>
+      <div class="modal-actions"><button type="button" class="secondary-button" id="cancel-ingest">Cancel</button><button type="submit" class="primary-button" id="submit-ingest">Calculate &amp; submit <span>→</span></button></div>
+      <p class="form-error" id="form-error" role="alert"></p>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

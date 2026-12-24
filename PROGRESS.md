@@ -58,6 +58,8 @@ Last updated: 2026-12-24
 - A temporary GitHub Actions upload bridge remained queued without an assigned runner. The final application source was therefore published using a direct, fast-forward Git Data commit; the temporary bridge is not part of the final application tree.
 - No hard-coded live credentials were found in the reviewed implementation. No secrets were committed.
 
+- [x] Final packaging review corrected static-asset resolution for installed/container deployments via `PRIME_WEB_ROOT`; local test suite re-run: 25 passed; compile and JavaScript syntax checks passed.
+
 ## Remaining verification
 1. Inspect the GitHub Actions run for the final application commit and record its outcome.
 2. Run a Docker build on an environment with Docker Engine available.

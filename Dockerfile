@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PRIME_HOST=0.0.0.0 \
     PRIME_PORT=8000 \
     PRIME_RELOAD=false \
-    PRIME_DATABASE_PATH=/app/data/prime.db
+    PRIME_DATABASE_PATH=/app/data/prime.db \\
+    PRIME_WEB_ROOT=/app/web
 
 WORKDIR /app
 COPY pyproject.toml README.md requirements.txt ./

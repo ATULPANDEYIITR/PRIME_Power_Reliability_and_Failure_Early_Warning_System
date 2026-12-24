@@ -22,7 +22,9 @@ from .schemas import AssetCreate, HealthResponse, TelemetryCreate, TelemetryResp
 
 logger = logging.getLogger("prime")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WEB_ROOT = PROJECT_ROOT / "web"
+# In a wheel install the package lives in site-packages, not beside the web assets.
+# Docker and deployments can point PRIME_WEB_ROOT at the copied static directory.
+WEB_ROOT = Path(os.getenv("PRIME_WEB_ROOT", str(PROJECT_ROOT / "web"))).resolve()
 
 
 def create_app(store: Store | None = None, *, seed_demo: bool | None = None) -> FastAPI:

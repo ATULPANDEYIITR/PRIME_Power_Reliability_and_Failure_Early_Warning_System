@@ -11,6 +11,7 @@ services:
       PRIME_PORT: 8000
       PRIME_RELOAD: "false"
       PRIME_DATABASE_PATH: /app/data/prime.db
+      PRIME_WEB_ROOT: /app/web
       PRIME_DEMO_MODE: ${PRIME_DEMO_MODE:-true}
       PRIME_AUTH_USERNAME: ${PRIME_AUTH_USERNAME:-}
       PRIME_AUTH_PASSWORD: ${PRIME_AUTH_PASSWORD:-}

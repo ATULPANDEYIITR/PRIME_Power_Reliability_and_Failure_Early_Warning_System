@@ -27,8 +27,8 @@
       <div class="site-selector"><span class="site-dot"></span><span><small>MONITORING SCOPE</small><strong>All operating sites</strong></span><span class="chevron">⌄</span></div>
       <div class="sidebar-spacer"></div>
       <div class="sidebar-status">
-        <div class="status-line"><span class="pulse-dot"></span><strong>Systems operational</strong></div>
-        <p>Telemetry pipeline connected</p>
+        <div class="status-line"><span class="pulse-dot"></span><strong id="system-status">Checking status</strong></div>
+        <p id="pipeline-description">Checking telemetry freshness</p>
         <div class="status-foot"><span>API STATUS</span><span id="api-status">CHECKING</span></div>
       </div>
       <div class="profile-row"><div class="profile-avatar">PO</div><div><strong>Power Operations</strong><small>Control room workspace</small></div><span class="profile-menu">···</span></div>
@@ -77,6 +77,10 @@
             <div class="alert-list" id="recent-alerts"><div class="alert-empty">Loading alert activity…</div></div>
           </article>
         </div>
+        <article class="panel full-panel site-report-panel">
+          <div class="panel-header"><div><div class="panel-kicker">FLEET PERFORMANCE</div><h2>Site condition report</h2><p id="site-report-summary">Latest asset condition grouped by operating site</p></div><span class="meta-sub">24-hour telemetry window</span></div>
+          <div class="table-scroll"><table><thead><tr><th>OPERATING SITE</th><th>ASSETS</th><th>HIGH / CRITICAL</th><th>AVERAGE RISK</th></tr></thead><tbody id="site-report-rows"><tr><td colspan="4" class="table-empty">Loading site report…</td></tr></tbody></table></div>
+        </article>
         <div class="disclaimer-line"><span class="info-icon">i</span><span>DEMONSTRATION DATASET</span><p>Sample telemetry is illustrative. The risk index is an explainable rule-based indicator, not a calibrated probability of failure or a substitute for protection systems.</p></div>
       </section>
 

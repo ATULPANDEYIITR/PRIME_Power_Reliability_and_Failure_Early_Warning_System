@@ -9,9 +9,11 @@ PRIME is a power-asset condition-monitoring application for operations teams. It
 - **Asset register:** register transformers, generators, turbines, inverters, feeders, and switchgear with rated capacity and voltage.
 - **Telemetry ingestion:** accept timestamped temperature, vibration, voltage, and load readings through a versioned JSON API.
 - **Condition scoring:** calculate a 0–100 rule-based risk index from weighted operating indicators and expose the contributing signals.
-- **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; resolve it when a later reading returns below that band.
-- **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, and an asset inspector.
-- **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, and WAL journaling.
+- **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; update its severity and last-activity timestamp as readings change; resolve it when a later reading returns below that band.
+- **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, a site-performance report, and an asset inspector.
+- **Operational reporting:** site and asset-class risk aggregation, telemetry-window volume, fleet exposure, and top-risk assets.
+- **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, WAL journaling, schema version migrations, and a 24-hour telemetry idempotency window.
+- **Auditability:** append-only, transactionally written asset/telemetry audit events with request correlation IDs.
 - **Operations and security:** optional HTTP Basic authentication, response security headers, input bounds, timestamp ordering, non-root Docker image, persistent container volume, health checks, and GitHub Actions CI.
 - **No front-end build chain:** the dashboard uses local HTML, CSS, and JavaScript. No third-party browser scripts, fonts, analytics, or chart service are required.
 
@@ -84,6 +86,7 @@ Copy `.env.example` to `.env` when using a deployment tool that loads environmen
 | `PRIME_RELOAD` | `false` | Enable auto-reload for local development only. |
 | `PRIME_DATABASE_PATH` | `data/prime.db` | SQLite database file path. Use a persistent volume in containers. |
 | `PRIME_DEMO_MODE` | `true` | Seed synthetic sample data on first start if no assets exist. Set `false` for a clean register. |
+| `PRIME_STALE_AFTER_MINUTES` | `60` | Telemetry freshness threshold used by the operational metrics endpoint (1–43,200 minutes). |
 | `PRIME_AUTH_USERNAME` | empty | Optional Basic-auth username. |
 | `PRIME_AUTH_PASSWORD` | empty | Optional Basic-auth password. |
 
@@ -128,7 +131,11 @@ All endpoints return JSON except the dashboard/static assets.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/health` | Service health and version. |
+| `GET` | `/api/v1/health` | Process liveness and service version. |
+| `GET` | `/api/v1/ready` | Database readiness check. |
+| `GET` | `/api/v1/metrics` | Fleet condition distribution, telemetry freshness, and operational counts. |
+| `GET` | `/api/v1/reports/fleet` | Time-window telemetry volume and current site/asset-class condition report. |
+| `GET` | `/api/v1/audit/events` | Bounded, filterable append-only change history. |
 | `GET` | `/api/v1/overview` | Fleet KPIs and top-risk assets. |
 | `GET` | `/api/v1/assets` | Asset list; optional `status=NORMAL\|WATCH\|HIGH\|CRITICAL`. |
 | `POST` | `/api/v1/assets` | Register an asset. |
@@ -154,7 +161,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/telemetry \
   -d '{"asset_id":"TRF-NEW","temperature_c":82.5,"vibration_mm_s":3.2,"voltage_kv":217.8,"load_mw":108,"timestamp":"2026-12-24T08:00:00+05:30"}'
 ```
 
-The timestamp must include a timezone offset. PRIME normalises timestamps to UTC and rejects out-of-order telemetry for an asset with HTTP `409`; malformed or out-of-range inputs return `422`; unknown assets return `404`; duplicate asset IDs return `409`.
+The timestamp must include a timezone offset. PRIME normalises timestamps to UTC and rejects out-of-order telemetry for an asset with HTTP `409`; malformed or out-of-range inputs return `422`; unknown assets return `404`; duplicate asset IDs return `409`. For safe producer retries, send an optional `Idempotency-Key` header (8–128 allowed characters). The same key and payload within 24 hours returns the original telemetry record; using the key with a different payload returns `409`.
 
 For authenticated instances, include a Basic-auth header with the credentials configured by the operator. Avoid putting passwords directly in shell history; use a secure secret manager or interactive credential prompt.
 
@@ -165,11 +172,13 @@ Install the optional test dependencies and run:
 ```bash
 python -m pip install -e ".[test]"
 python -m pip check
-python -m compileall -q src tests main.py
+python -m compileall -q src tests main.py scripts
 python -m pytest -q
+ruff check src tests main.py scripts
+pip-audit
 ```
 
-The test suite covers analytics boundaries, explanatory factors, invalid measurements, API health and headers, asset registration, duplicate IDs, telemetry acceptance and rejection, alert creation/resolution, out-of-order timestamps, finite-number validation, history, filters, optional authentication, and dashboard assets.
+The test suite covers analytics boundaries, explanatory factors, invalid measurements, API health/readiness and headers, asset registration, duplicate IDs, telemetry acceptance and rejection, alert creation/update/resolution, out-of-order timestamps, finite-number validation, history, filters, audit immutability, migration versioning, freshness metrics, optional authentication, and dashboard assets.
 
 ## Container deployment
 
@@ -181,7 +190,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The dashboard is reachable locally at `http://127.0.0.1:8000`. The database is stored in the named volume `prime-power-reliability-data` and survives container replacement. To stop the service without deleting data:
+The dashboard is reachable locally at `http://127.0.0.1:8000`. The database is stored in the named volume `prime-power-reliability-data` and survives container replacement. For a verified online SQLite backup and restore checks, see [docs/backup-restore.md](docs/backup-restore.md). To stop the service without deleting data:
 
 ```bash
 docker compose down
@@ -224,4 +233,4 @@ The main implementation is in `src/prime/`. See [docs/architecture.md](docs/arch
 
 PRIME is a working, tested reference application with synthetic sample data and a deterministic heuristic. It does not currently include SCADA/EMS/IoT protocol adapters, a trained prognostic model, a model registry, identity-provider integration, role-based approvals, multi-tenant isolation, or validation against a real utility's operating data. Those must be engineered and independently validated before safety-critical or production control-room deployment. PRIME does not issue control commands to field equipment.
 
-See [PLAN.md](PLAN.md), [PROGRESS.md](PROGRESS.md), and [CHANGELOG.md](CHANGELOG.md) for project status.
+See [PLAN.md](PLAN.md), [PROGRESS.md](PROGRESS.md), and [CHANGELOG.md](CHANGELOG.md) for project status. CI runs the Python test matrix, Ruff static analysis, a dependency vulnerability audit, JavaScript syntax validation, and a production Docker build.

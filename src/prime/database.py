@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
@@ -90,6 +91,87 @@ class Store:
                 CREATE INDEX IF NOT EXISTS idx_alert_status_time ON alerts(status, created_at DESC);
                 """
             )
+            self._apply_migrations(db)
+
+    @staticmethod
+    def _apply_migrations(db: sqlite3.Connection) -> None:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )"""
+        )
+        current_version = int(db.execute("PRAGMA user_version").fetchone()[0])
+        if current_version < 1:
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (1, "Register schema version tracking", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 1")
+            current_version = 1
+        if current_version < 2:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS audit_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    occurred_at TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}'
+                )"""
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_entity_time ON audit_events(entity_type,entity_id,occurred_at DESC)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_events(occurred_at DESC)"
+            )
+            db.execute(
+                """CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+                BEFORE UPDATE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END"""
+            )
+            db.execute(
+                """CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+                BEFORE DELETE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END"""
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (2, "Add immutable audit event history", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 2")
+            current_version = 2
+        if current_version < 3:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS idempotency_keys (
+                    idempotency_key TEXT PRIMARY KEY,
+                    request_hash TEXT NOT NULL,
+                    telemetry_id INTEGER NOT NULL REFERENCES telemetry(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )"""
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)")
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (3, "Add expiring telemetry idempotency keys", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 3")
+            current_version = 3
+        if current_version < 4:
+            alert_columns = {row["name"] for row in db.execute("PRAGMA table_info(alerts)")}
+            if "updated_at" not in alert_columns:
+                db.execute("ALTER TABLE alerts ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE alerts SET updated_at=created_at WHERE updated_at=''")
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (4, "Track alert last-update timestamps", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 4")
 
     def seed_demo(self) -> None:
         with self.connection() as db:
@@ -164,14 +246,47 @@ class Store:
                 )
             else:
                 db.execute(
-                    """INSERT INTO alerts(asset_id,created_at,severity,risk_index,title,description)
-                    VALUES(?,?,?,?,?,?)""",
-                    (asset["asset_id"], timestamp.isoformat(), assessment.risk_level,
-                     assessment.risk_index, f"{assessment.risk_level.title()} condition detected",
-                     assessment.recommendation),
+                    """INSERT INTO alerts(asset_id,created_at,updated_at,severity,risk_index,title,description)
+                    VALUES(?,?,?,?,?,?,?)""",
+                    (asset["asset_id"], timestamp.isoformat(), timestamp.isoformat(),
+                     assessment.risk_level, assessment.risk_index,
+                     f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                 )
 
-    def create_asset(self, asset: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _append_audit_event(
+        db: sqlite3.Connection,
+        *,
+        occurred_at: str,
+        request_id: str,
+        actor: str,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        details: dict[str, Any],
+    ) -> None:
+        db.execute(
+            """INSERT INTO audit_events(
+                occurred_at,request_id,actor,action,entity_type,entity_id,details_json
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                occurred_at,
+                request_id or "system",
+                actor or "anonymous",
+                action,
+                entity_type,
+                entity_id,
+                json.dumps(details, sort_keys=True, separators=(",", ":")),
+            ),
+        )
+
+    def create_asset(
+        self,
+        asset: dict[str, Any],
+        *,
+        actor: str = "anonymous",
+        request_id: str = "system",
+    ) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as db:
             db.execute(
@@ -179,6 +294,16 @@ class Store:
                 VALUES(?,?,?,?,?,?,?)""",
                 (asset["asset_id"], asset["name"], asset["site"], asset["asset_type"],
                  asset["rated_capacity_mw"], asset["rated_voltage_kv"], now),
+            )
+            self._append_audit_event(
+                db,
+                occurred_at=now,
+                request_id=request_id,
+                actor=actor,
+                action="asset.created",
+                entity_type="asset",
+                entity_id=asset["asset_id"],
+                details={"asset_type": asset["asset_type"], "site": asset["site"]},
             )
         return self.get_asset(asset["asset_id"])
 
@@ -204,10 +329,36 @@ class Store:
             result.append(item)
         return result
 
-    def add_telemetry(self, asset_id: str, reading: dict[str, Any], assessment: Any) -> int:
+    def add_telemetry(
+        self,
+        asset_id: str,
+        reading: dict[str, Any],
+        assessment: Any,
+        *,
+        actor: str = "anonymous",
+        request_id: str = "system",
+        idempotency_key: str | None = None,
+    ) -> int:
         timestamp = reading["timestamp"].astimezone(timezone.utc).isoformat()
+        fingerprint_payload = dict(reading)
+        fingerprint_payload["timestamp"] = timestamp
+        request_hash = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        now = datetime.now(timezone.utc)
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            if idempotency_key:
+                prior = db.execute(
+                    "SELECT request_hash, telemetry_id, expires_at FROM idempotency_keys WHERE idempotency_key=?",
+                    (idempotency_key,),
+                ).fetchone()
+                if prior and prior["expires_at"] > now.isoformat():
+                    if prior["request_hash"] != request_hash:
+                        raise ValueError("Idempotency-Key was already used with a different payload")
+                    return int(prior["telemetry_id"])
+                if prior:
+                    db.execute("DELETE FROM idempotency_keys WHERE idempotency_key=?", (idempotency_key,))
             latest = db.execute(
                 "SELECT timestamp FROM telemetry WHERE asset_id=? ORDER BY timestamp DESC, id DESC LIMIT 1",
                 (asset_id,),
@@ -225,21 +376,64 @@ class Store:
                     json.dumps(assessment.factors), assessment.recommendation,
                 ),
             )
+            audit_action = "telemetry.recorded"
             if assessment.risk_level in ("HIGH", "CRITICAL"):
                 active = db.execute(
                     "SELECT id FROM alerts WHERE asset_id = ? AND status = 'ACTIVE' LIMIT 1", (asset_id,)
                 ).fetchone()
                 if not active:
                     db.execute(
-                        """INSERT INTO alerts(asset_id,created_at,severity,risk_index,title,description)
-                        VALUES(?,?,?,?,?,?)""",
-                        (asset_id, timestamp, assessment.risk_level, assessment.risk_index,
+                        """INSERT INTO alerts(asset_id,created_at,updated_at,severity,risk_index,title,description)
+                        VALUES(?,?,?,?,?,?,?)""",
+                        (asset_id, timestamp, timestamp, assessment.risk_level, assessment.risk_index,
                          f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                     )
+                    audit_action = "alert.opened"
+                else:
+                    db.execute(
+                        """UPDATE alerts
+                        SET updated_at=?, severity=?, risk_index=?, title=?, description=?
+                        WHERE id=? AND status='ACTIVE'""",
+                        (
+                            timestamp,
+                            assessment.risk_level,
+                            assessment.risk_index,
+                            f"{assessment.risk_level.title()} condition detected",
+                            assessment.recommendation,
+                            active["id"],
+                        ),
+                    )
+                    audit_action = "alert.updated"
             else:
+                resolved = db.execute(
+                    "UPDATE alerts SET status='RESOLVED', updated_at=?, resolved_at=? WHERE asset_id=? AND status='ACTIVE'",
+                    (timestamp, timestamp, asset_id),
+                ).rowcount
+                if resolved:
+                    audit_action = "alert.resolved"
+            self._append_audit_event(
+                db,
+                occurred_at=timestamp,
+                request_id=request_id,
+                actor=actor,
+                action=audit_action,
+                entity_type="telemetry",
+                entity_id=str(cursor.lastrowid),
+                details={"asset_id": asset_id, "risk_index": assessment.risk_index,
+                         "risk_level": assessment.risk_level},
+            )
+            if idempotency_key:
                 db.execute(
-                    "UPDATE alerts SET status='RESOLVED', resolved_at=? WHERE asset_id=? AND status='ACTIVE'",
-                    (timestamp, asset_id),
+                    """INSERT INTO idempotency_keys(
+                        idempotency_key,request_hash,telemetry_id,created_at,expires_at
+                    ) VALUES(?,?,?,?,?)""",
+                    (
+                        idempotency_key,
+                        request_hash,
+                        int(cursor.lastrowid),
+                        now.isoformat(),
+                        (now + timedelta(hours=24)).isoformat(),
+                    ),
                 )
             return int(cursor.lastrowid)
 
@@ -276,3 +470,47 @@ class Store:
     def telemetry_count(self) -> int:
         with self.connection() as db:
             return int(db.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0])
+
+    def telemetry_count_since(self, hours: int) -> int:
+        since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        with self.connection() as db:
+            return int(
+                db.execute("SELECT COUNT(*) FROM telemetry WHERE timestamp >= ?", (since,)).fetchone()[0]
+            )
+
+    def check_database(self) -> bool:
+        with self.connection() as db:
+            return db.execute("SELECT 1").fetchone()[0] == 1
+
+    def list_audit_events(
+        self,
+        *,
+        limit: int = 100,
+        entity_type: str | None = None,
+        entity_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM audit_events"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if entity_type:
+            clauses.append("entity_type = ?")
+            params.append(entity_type)
+        if entity_id:
+            clauses.append("entity_id = ?")
+            params.append(entity_id)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY occurred_at DESC, id DESC LIMIT ?"
+        params.append(limit)
+        with self.connection() as db:
+            rows = db.execute(query, params).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["details"] = json.loads(event.pop("details_json"))
+            events.append(event)
+        return events
+
+    def audit_event_count(self) -> int:
+        with self.connection() as db:
+            return int(db.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0])

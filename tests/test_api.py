@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -175,3 +175,35 @@ def test_auth_configuration_requires_username_and_password(tmp_path, monkeypatch
     monkeypatch.delenv("PRIME_AUTH_PASSWORD", raising=False)
     with pytest.raises(RuntimeError, match="Set both"):
         create_app(Store(tmp_path / "bad-auth.db"), seed_demo=False)
+
+
+
+def test_repeated_high_risk_reading_updates_existing_alert(client: TestClient) -> None:
+    make_asset(client)
+    first_timestamp = datetime.now(timezone.utc)
+    high = telemetry_payload(
+        temperature_c=100,
+        vibration_mm_s=8,
+        load_mw=100,
+        timestamp=first_timestamp.isoformat(),
+    )
+    first = client.post("/api/v1/telemetry", json=high)
+    assert first.status_code == 202
+    assert first.json()["risk_level"] == "HIGH"
+
+    initial_alerts = client.get("/api/v1/alerts?active_only=true").json()["items"]
+    assert len(initial_alerts) == 1
+    initial_id = initial_alerts[0]["id"]
+
+    critical = telemetry_payload(
+        timestamp=(first_timestamp + timedelta(minutes=1)).isoformat(),
+    )
+    second = client.post("/api/v1/telemetry", json=critical)
+    assert second.status_code == 202
+    assert second.json()["risk_level"] == "CRITICAL"
+
+    updated_alerts = client.get("/api/v1/alerts?active_only=true").json()["items"]
+    assert len(updated_alerts) == 1
+    assert updated_alerts[0]["id"] == initial_id
+    assert updated_alerts[0]["severity"] == "CRITICAL"
+    assert updated_alerts[0]["risk_index"] == second.json()["risk_index"]

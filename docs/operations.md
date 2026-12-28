@@ -31,7 +31,7 @@ Do not remove the named volume when stopping the service. Test restore procedure
 ## Alert behaviour
 
 - First HIGH/CRITICAL assessment for an asset opens an alert.
-- Further high/critical readings update the existing active alert rather than opening duplicate active records.
+- Further high/critical readings update the existing active alert's severity, risk index, title, and operator guidance rather than opening duplicate active records.
 - A chronologically later reading below the HIGH threshold resolves the active alert.
 - Older timestamps are rejected with `409`; a producer should synchronise its clock and send records in chronological order.
 - Alerts are screening events and require operator verification.

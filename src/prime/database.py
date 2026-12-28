@@ -236,6 +236,19 @@ class Store:
                         (asset_id, timestamp, assessment.risk_level, assessment.risk_index,
                          f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                     )
+                else:
+                    db.execute(
+                        """UPDATE alerts
+                        SET severity=?, risk_index=?, title=?, description=?
+                        WHERE id=? AND status='ACTIVE'""",
+                        (
+                            assessment.risk_level,
+                            assessment.risk_index,
+                            f"{assessment.risk_level.title()} condition detected",
+                            assessment.recommendation,
+                            active["id"],
+                        ),
+                    )
             else:
                 db.execute(
                     "UPDATE alerts SET status='RESOLVED', resolved_at=? WHERE asset_id=? AND status='ACTIVE'",

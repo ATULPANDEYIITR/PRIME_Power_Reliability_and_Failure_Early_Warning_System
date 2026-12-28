@@ -226,9 +226,9 @@ def test_readiness_metrics_and_schema_migration(client: TestClient) -> None:
 
     store = client.app.state.store
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == [1, 2]
+    assert versions == [1, 2, 3]
 
 
 def test_audit_trail_captures_asset_telemetry_and_request_ids(client: TestClient) -> None:
@@ -289,3 +289,37 @@ def test_metrics_identify_never_seen_and_stale_assets(client: TestClient) -> Non
 def test_audit_event_query_validation(client: TestClient) -> None:
     assert client.get("/api/v1/audit/events?entity_type=unknown").status_code == 422
     assert client.get("/api/v1/audit/events?limit=999").status_code == 422
+
+
+
+def test_telemetry_idempotency_replays_same_result_without_duplicate_writes(client: TestClient) -> None:
+    make_asset(client)
+    timestamp = datetime.now(timezone.utc).isoformat()
+    payload = telemetry_payload(timestamp=timestamp)
+    headers = {"Idempotency-Key": "prime-reading-001"}
+
+    first = client.post("/api/v1/telemetry", json=payload, headers=headers)
+    assert first.status_code == 202
+    second = client.post("/api/v1/telemetry", json=payload, headers=headers)
+    assert second.status_code == 202
+    assert second.json()["telemetry_id"] == first.json()["telemetry_id"]
+
+    store = client.app.state.store
+    assert store.telemetry_count() == 1
+    assert store.audit_event_count() == 2
+
+    changed = dict(payload)
+    changed["temperature_c"] = 95
+    conflict = client.post("/api/v1/telemetry", json=changed, headers=headers)
+    assert conflict.status_code == 409
+    assert store.telemetry_count() == 1
+
+
+def test_invalid_idempotency_key_is_rejected(client: TestClient) -> None:
+    make_asset(client)
+    response = client.post(
+        "/api/v1/telemetry",
+        json=telemetry_payload(),
+        headers={"Idempotency-Key": "bad"},
+    )
+    assert response.status_code == 422

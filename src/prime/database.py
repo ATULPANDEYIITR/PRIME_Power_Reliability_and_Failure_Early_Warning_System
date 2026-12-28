@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
@@ -143,6 +144,23 @@ class Store:
                 (2, "Add immutable audit event history", datetime.now(timezone.utc).isoformat()),
             )
             db.execute("PRAGMA user_version = 2")
+            current_version = 2
+        if current_version < 3:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS idempotency_keys (
+                    idempotency_key TEXT PRIMARY KEY,
+                    request_hash TEXT NOT NULL,
+                    telemetry_id INTEGER NOT NULL REFERENCES telemetry(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )"""
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_idempotency_expiry ON idempotency_keys(expires_at)")
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (3, "Add expiring telemetry idempotency keys", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 3")
 
     def seed_demo(self) -> None:
         with self.connection() as db:
@@ -308,10 +326,28 @@ class Store:
         *,
         actor: str = "anonymous",
         request_id: str = "system",
+        idempotency_key: str | None = None,
     ) -> int:
         timestamp = reading["timestamp"].astimezone(timezone.utc).isoformat()
+        fingerprint_payload = dict(reading)
+        fingerprint_payload["timestamp"] = timestamp
+        request_hash = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        now = datetime.now(timezone.utc)
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            if idempotency_key:
+                prior = db.execute(
+                    "SELECT request_hash, telemetry_id, expires_at FROM idempotency_keys WHERE idempotency_key=?",
+                    (idempotency_key,),
+                ).fetchone()
+                if prior and prior["expires_at"] > now.isoformat():
+                    if prior["request_hash"] != request_hash:
+                        raise ValueError("Idempotency-Key was already used with a different payload")
+                    return int(prior["telemetry_id"])
+                if prior:
+                    db.execute("DELETE FROM idempotency_keys WHERE idempotency_key=?", (idempotency_key,))
             latest = db.execute(
                 "SELECT timestamp FROM telemetry WHERE asset_id=? ORDER BY timestamp DESC, id DESC LIMIT 1",
                 (asset_id,),
@@ -374,6 +410,19 @@ class Store:
                 details={"asset_id": asset_id, "risk_index": assessment.risk_index,
                          "risk_level": assessment.risk_level},
             )
+            if idempotency_key:
+                db.execute(
+                    """INSERT INTO idempotency_keys(
+                        idempotency_key,request_hash,telemetry_id,created_at,expires_at
+                    ) VALUES(?,?,?,?,?)""",
+                    (
+                        idempotency_key,
+                        request_hash,
+                        int(cursor.lastrowid),
+                        now.isoformat(),
+                        (now + timedelta(hours=24)).isoformat(),
+                    ),
+                )
             return int(cursor.lastrowid)
 
     def list_alerts(self, active_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:

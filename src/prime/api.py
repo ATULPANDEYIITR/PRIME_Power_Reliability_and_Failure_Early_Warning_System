@@ -12,7 +12,7 @@ from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -234,7 +234,17 @@ def create_app(store: Store | None = None, *, seed_demo: bool | None = None) -> 
         return {"items": items, "total": len(items), "hours": hours}
 
     @application.post("/api/v1/telemetry", response_model=TelemetryResponse, status_code=202, tags=["telemetry"])
-    def ingest_telemetry(payload: TelemetryCreate, request: Request) -> TelemetryResponse:
+    def ingest_telemetry(
+        payload: TelemetryCreate,
+        request: Request,
+        idempotency_key: str | None = Header(
+            default=None,
+            alias="Idempotency-Key",
+            min_length=8,
+            max_length=128,
+            pattern=r"^[A-Za-z0-9._:-]+$",
+        ),
+    ) -> TelemetryResponse:
         asset = active_store.get_asset(payload.asset_id)
         if asset is None:
             raise HTTPException(status_code=404, detail="Asset not found; register the asset before sending telemetry")
@@ -246,7 +256,14 @@ def create_app(store: Store | None = None, *, seed_demo: bool | None = None) -> 
             envelope=AssetEnvelope(asset["rated_capacity_mw"], asset["rated_voltage_kv"]),
         )
         try:
-            telemetry_id = active_store.add_telemetry(payload.asset_id, payload.model_dump(), assessment)
+            telemetry_id = active_store.add_telemetry(
+                payload.asset_id,
+                payload.model_dump(),
+                assessment,
+                actor=auth_username or "anonymous",
+                request_id=request.state.request_id,
+                idempotency_key=idempotency_key,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return TelemetryResponse(

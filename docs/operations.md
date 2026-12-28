@@ -34,6 +34,7 @@ Do not remove the named volume when stopping the service. Test restore procedure
 - Further high/critical readings update the existing active alert's severity, risk index, title, and operator guidance rather than opening duplicate active records.
 - A chronologically later reading below the HIGH threshold resolves the active alert.
 - Older timestamps are rejected with `409`; a producer should synchronise its clock and send records in chronological order.
+- Producers may send an `Idempotency-Key` header (8–128 letters, digits, dots, underscores, colons, or hyphens). Repeating the same key and payload within 24 hours returns the original telemetry record without a second write. Reusing the key with a different payload returns `409`.
 - Alerts are screening events and require operator verification.
 
 ## Troubleshooting
@@ -55,6 +56,7 @@ Do not delete the SQLite volume or edit production telemetry directly to clear a
 - `GET /api/v1/health` is a process liveness response and intentionally does not require a database query.
 - `GET /api/v1/ready` verifies that SQLite can execute a query. A failed check returns HTTP 503.
 - `GET /api/v1/metrics` reports the current condition distribution, active-alert count, 24-hour telemetry volume, and asset freshness.
+- Telemetry idempotency records expire after 24 hours. The producer should reuse a key only for retries of the same logical reading.
 - `PRIME_STALE_AFTER_MINUTES` controls the stale-reading window. It defaults to 60 minutes and accepts values from 1 through 43,200.
 - `GET /api/v1/audit/events?limit=100` inspects recent append-only events. Optional filters are `entity_type=asset|telemetry` and `entity_id=<id>`. Results are bounded to 500 rows.
 - Every response includes `X-Request-ID`. Include this value when correlating an operator report with request-completion logs.

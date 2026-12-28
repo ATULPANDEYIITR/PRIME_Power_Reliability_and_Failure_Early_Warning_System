@@ -11,7 +11,8 @@ PRIME is a power-asset condition-monitoring application for operations teams. It
 - **Condition scoring:** calculate a 0–100 rule-based risk index from weighted operating indicators and expose the contributing signals.
 - **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; resolve it when a later reading returns below that band.
 - **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, and an asset inspector.
-- **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, and WAL journaling.
+- **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, WAL journaling, schema version migrations, and a 24-hour telemetry idempotency window.
+- **Auditability:** append-only, transactionally written asset/telemetry audit events with request correlation IDs.
 - **Operations and security:** optional HTTP Basic authentication, response security headers, input bounds, timestamp ordering, non-root Docker image, persistent container volume, health checks, and GitHub Actions CI.
 - **No front-end build chain:** the dashboard uses local HTML, CSS, and JavaScript. No third-party browser scripts, fonts, analytics, or chart service are required.
 
@@ -158,7 +159,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/telemetry \
   -d '{"asset_id":"TRF-NEW","temperature_c":82.5,"vibration_mm_s":3.2,"voltage_kv":217.8,"load_mw":108,"timestamp":"2026-12-24T08:00:00+05:30"}'
 ```
 
-The timestamp must include a timezone offset. PRIME normalises timestamps to UTC and rejects out-of-order telemetry for an asset with HTTP `409`; malformed or out-of-range inputs return `422`; unknown assets return `404`; duplicate asset IDs return `409`.
+The timestamp must include a timezone offset. PRIME normalises timestamps to UTC and rejects out-of-order telemetry for an asset with HTTP `409`; malformed or out-of-range inputs return `422`; unknown assets return `404`; duplicate asset IDs return `409`. For safe producer retries, send an optional `Idempotency-Key` header (8–128 allowed characters). The same key and payload within 24 hours returns the original telemetry record; using the key with a different payload returns `409`.
 
 For authenticated instances, include a Basic-auth header with the credentials configured by the operator. Avoid putting passwords directly in shell history; use a secure secret manager or interactive credential prompt.
 

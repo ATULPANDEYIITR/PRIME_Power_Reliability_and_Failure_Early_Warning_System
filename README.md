@@ -172,8 +172,10 @@ Install the optional test dependencies and run:
 ```bash
 python -m pip install -e ".[test]"
 python -m pip check
-python -m compileall -q src tests main.py
+python -m compileall -q src tests main.py scripts
 python -m pytest -q
+ruff check src tests main.py scripts
+pip-audit
 ```
 
 The test suite covers analytics boundaries, explanatory factors, invalid measurements, API health/readiness and headers, asset registration, duplicate IDs, telemetry acceptance and rejection, alert creation/update/resolution, out-of-order timestamps, finite-number validation, history, filters, audit immutability, migration versioning, freshness metrics, optional authentication, and dashboard assets.
@@ -188,7 +190,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The dashboard is reachable locally at `http://127.0.0.1:8000`. The database is stored in the named volume `prime-power-reliability-data` and survives container replacement. To stop the service without deleting data:
+The dashboard is reachable locally at `http://127.0.0.1:8000`. The database is stored in the named volume `prime-power-reliability-data` and survives container replacement. For a verified online SQLite backup and restore checks, see [docs/backup-restore.md](docs/backup-restore.md). To stop the service without deleting data:
 
 ```bash
 docker compose down
@@ -231,4 +233,4 @@ The main implementation is in `src/prime/`. See [docs/architecture.md](docs/arch
 
 PRIME is a working, tested reference application with synthetic sample data and a deterministic heuristic. It does not currently include SCADA/EMS/IoT protocol adapters, a trained prognostic model, a model registry, identity-provider integration, role-based approvals, multi-tenant isolation, or validation against a real utility's operating data. Those must be engineered and independently validated before safety-critical or production control-room deployment. PRIME does not issue control commands to field equipment.
 
-See [PLAN.md](PLAN.md), [PROGRESS.md](PROGRESS.md), and [CHANGELOG.md](CHANGELOG.md) for project status.
+See [PLAN.md](PLAN.md), [PROGRESS.md](PROGRESS.md), and [CHANGELOG.md](CHANGELOG.md) for project status. CI runs the Python test matrix, Ruff static analysis, a dependency vulnerability audit, JavaScript syntax validation, and a production Docker build.

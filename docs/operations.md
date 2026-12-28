@@ -47,3 +47,16 @@ Do not remove the named volume when stopping the service. Test restore procedure
 ## Recovery boundaries
 
 Do not delete the SQLite volume or edit production telemetry directly to clear an alert. Use the normal telemetry path to update condition state, and preserve database backups and audit records according to the organisation's retention policy. PRIME does not send control commands to field devices.
+
+
+
+## Readiness, freshness, and audit inspection
+
+- `GET /api/v1/health` is a process liveness response and intentionally does not require a database query.
+- `GET /api/v1/ready` verifies that SQLite can execute a query. A failed check returns HTTP 503.
+- `GET /api/v1/metrics` reports the current condition distribution, active-alert count, 24-hour telemetry volume, and asset freshness.
+- `PRIME_STALE_AFTER_MINUTES` controls the stale-reading window. It defaults to 60 minutes and accepts values from 1 through 43,200.
+- `GET /api/v1/audit/events?limit=100` inspects recent append-only events. Optional filters are `entity_type=asset|telemetry` and `entity_id=<id>`. Results are bounded to 500 rows.
+- Every response includes `X-Request-ID`. Include this value when correlating an operator report with request-completion logs.
+
+Audit events are stored transactionally with the corresponding asset or telemetry mutation. Application-level and SQLite-trigger protections prevent updates and deletes. Back up the database and apply an approved retention policy; do not edit audit rows directly.

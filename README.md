@@ -84,6 +84,7 @@ Copy `.env.example` to `.env` when using a deployment tool that loads environmen
 | `PRIME_RELOAD` | `false` | Enable auto-reload for local development only. |
 | `PRIME_DATABASE_PATH` | `data/prime.db` | SQLite database file path. Use a persistent volume in containers. |
 | `PRIME_DEMO_MODE` | `true` | Seed synthetic sample data on first start if no assets exist. Set `false` for a clean register. |
+| `PRIME_STALE_AFTER_MINUTES` | `60` | Telemetry freshness threshold used by the operational metrics endpoint (1–43,200 minutes). |
 | `PRIME_AUTH_USERNAME` | empty | Optional Basic-auth username. |
 | `PRIME_AUTH_PASSWORD` | empty | Optional Basic-auth password. |
 
@@ -128,7 +129,10 @@ All endpoints return JSON except the dashboard/static assets.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/health` | Service health and version. |
+| `GET` | `/api/v1/health` | Process liveness and service version. |
+| `GET` | `/api/v1/ready` | Database readiness check. |
+| `GET` | `/api/v1/metrics` | Fleet condition distribution, telemetry freshness, and operational counts. |
+| `GET` | `/api/v1/audit/events` | Bounded, filterable append-only change history. |
 | `GET` | `/api/v1/overview` | Fleet KPIs and top-risk assets. |
 | `GET` | `/api/v1/assets` | Asset list; optional `status=NORMAL\|WATCH\|HIGH\|CRITICAL`. |
 | `POST` | `/api/v1/assets` | Register an asset. |
@@ -169,7 +173,7 @@ python -m compileall -q src tests main.py
 python -m pytest -q
 ```
 
-The test suite covers analytics boundaries, explanatory factors, invalid measurements, API health and headers, asset registration, duplicate IDs, telemetry acceptance and rejection, alert creation/resolution, out-of-order timestamps, finite-number validation, history, filters, optional authentication, and dashboard assets.
+The test suite covers analytics boundaries, explanatory factors, invalid measurements, API health/readiness and headers, asset registration, duplicate IDs, telemetry acceptance and rejection, alert creation/update/resolution, out-of-order timestamps, finite-number validation, history, filters, audit immutability, migration versioning, freshness metrics, optional authentication, and dashboard assets.
 
 ## Container deployment
 

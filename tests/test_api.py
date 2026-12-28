@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,6 +53,7 @@ def test_health_endpoint_and_security_headers(client: TestClient) -> None:
     assert response.json()["status"] == "ok"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
+    assert len(response.headers["x-request-id"]) == 32
 
 
 def test_demo_seed_has_assets_history_and_a_visible_alert(tmp_path) -> None:
@@ -207,3 +209,83 @@ def test_repeated_high_risk_reading_updates_existing_alert(client: TestClient) -
     assert updated_alerts[0]["id"] == initial_id
     assert updated_alerts[0]["severity"] == "CRITICAL"
     assert updated_alerts[0]["risk_index"] == second.json()["risk_index"]
+
+
+
+def test_readiness_metrics_and_schema_migration(client: TestClient) -> None:
+    ready = client.get("/api/v1/ready")
+    assert ready.status_code == 200
+    assert ready.json()["checks"]["database"] == "ok"
+
+    metrics = client.get("/api/v1/metrics")
+    assert metrics.status_code == 200
+    body = metrics.json()
+    assert body["asset_count"] == 0
+    assert body["condition_distribution"]["NO_DATA"] == 0
+    assert body["status"] == "healthy"
+
+    store = client.app.state.store
+    with store.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version")]
+    assert versions == [1, 2]
+
+
+def test_audit_trail_captures_asset_telemetry_and_request_ids(client: TestClient) -> None:
+    asset_response = client.post(
+        "/api/v1/assets",
+        json={
+            "asset_id": "AUDIT-01",
+            "name": "Audit transformer",
+            "site": "Audit yard",
+            "asset_type": "Transformer",
+            "rated_capacity_mw": 100,
+            "rated_voltage_kv": 220,
+        },
+    )
+    assert asset_response.status_code == 201
+    asset_request_id = asset_response.headers["x-request-id"]
+
+    reading = telemetry_payload(asset_id="AUDIT-01")
+    telemetry_response = client.post("/api/v1/telemetry", json=reading)
+    assert telemetry_response.status_code == 202
+
+    events = client.get("/api/v1/audit/events?limit=10")
+    assert events.status_code == 200
+    items = events.json()["items"]
+    assert len(items) == 2
+    assert {item["action"] for item in items} == {"asset.created", "alert.opened"}
+    assert asset_request_id in {item["request_id"] for item in items}
+    assert all(item["actor"] == "anonymous" for item in items)
+
+
+def test_audit_events_reject_mutation(client: TestClient) -> None:
+    make_asset(client)
+    store = client.app.state.store
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with store.connection() as db:
+            db.execute("UPDATE audit_events SET action='tampered' WHERE id=1")
+
+
+def test_metrics_identify_never_seen_and_stale_assets(client: TestClient) -> None:
+    make_asset(client)
+    first = client.get("/api/v1/metrics").json()
+    assert first["never_seen_asset_count"] == 1
+
+    stale_timestamp = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    response = client.post(
+        "/api/v1/telemetry",
+        json=telemetry_payload(timestamp=stale_timestamp),
+    )
+    assert response.status_code == 202
+
+    metrics = client.get("/api/v1/metrics").json()
+    assert metrics["never_seen_asset_count"] == 0
+    assert metrics["stale_asset_count"] == 1
+    assert metrics["stale_asset_ids"] == ["TEST-01"]
+    assert metrics["status"] == "degraded"
+
+
+def test_audit_event_query_validation(client: TestClient) -> None:
+    assert client.get("/api/v1/audit/events?entity_type=unknown").status_code == 422
+    assert client.get("/api/v1/audit/events?limit=999").status_code == 422

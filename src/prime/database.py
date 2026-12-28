@@ -90,6 +90,59 @@ class Store:
                 CREATE INDEX IF NOT EXISTS idx_alert_status_time ON alerts(status, created_at DESC);
                 """
             )
+            self._apply_migrations(db)
+
+    @staticmethod
+    def _apply_migrations(db: sqlite3.Connection) -> None:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )"""
+        )
+        current_version = int(db.execute("PRAGMA user_version").fetchone()[0])
+        if current_version < 1:
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (1, "Register schema version tracking", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 1")
+            current_version = 1
+        if current_version < 2:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS audit_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    occurred_at TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}'
+                )"""
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_entity_time ON audit_events(entity_type,entity_id,occurred_at DESC)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_events(occurred_at DESC)"
+            )
+            db.execute(
+                """CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+                BEFORE UPDATE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END"""
+            )
+            db.execute(
+                """CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+                BEFORE DELETE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END"""
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (2, "Add immutable audit event history", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 2")
 
     def seed_demo(self) -> None:
         with self.connection() as db:
@@ -171,7 +224,40 @@ class Store:
                      assessment.recommendation),
                 )
 
-    def create_asset(self, asset: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _append_audit_event(
+        db: sqlite3.Connection,
+        *,
+        occurred_at: str,
+        request_id: str,
+        actor: str,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        details: dict[str, Any],
+    ) -> None:
+        db.execute(
+            """INSERT INTO audit_events(
+                occurred_at,request_id,actor,action,entity_type,entity_id,details_json
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                occurred_at,
+                request_id or "system",
+                actor or "anonymous",
+                action,
+                entity_type,
+                entity_id,
+                json.dumps(details, sort_keys=True, separators=(",", ":")),
+            ),
+        )
+
+    def create_asset(
+        self,
+        asset: dict[str, Any],
+        *,
+        actor: str = "anonymous",
+        request_id: str = "system",
+    ) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
         with self.connection() as db:
             db.execute(
@@ -179,6 +265,16 @@ class Store:
                 VALUES(?,?,?,?,?,?,?)""",
                 (asset["asset_id"], asset["name"], asset["site"], asset["asset_type"],
                  asset["rated_capacity_mw"], asset["rated_voltage_kv"], now),
+            )
+            self._append_audit_event(
+                db,
+                occurred_at=now,
+                request_id=request_id,
+                actor=actor,
+                action="asset.created",
+                entity_type="asset",
+                entity_id=asset["asset_id"],
+                details={"asset_type": asset["asset_type"], "site": asset["site"]},
             )
         return self.get_asset(asset["asset_id"])
 
@@ -204,7 +300,15 @@ class Store:
             result.append(item)
         return result
 
-    def add_telemetry(self, asset_id: str, reading: dict[str, Any], assessment: Any) -> int:
+    def add_telemetry(
+        self,
+        asset_id: str,
+        reading: dict[str, Any],
+        assessment: Any,
+        *,
+        actor: str = "anonymous",
+        request_id: str = "system",
+    ) -> int:
         timestamp = reading["timestamp"].astimezone(timezone.utc).isoformat()
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -225,6 +329,7 @@ class Store:
                     json.dumps(assessment.factors), assessment.recommendation,
                 ),
             )
+            audit_action = "telemetry.recorded"
             if assessment.risk_level in ("HIGH", "CRITICAL"):
                 active = db.execute(
                     "SELECT id FROM alerts WHERE asset_id = ? AND status = 'ACTIVE' LIMIT 1", (asset_id,)
@@ -236,6 +341,7 @@ class Store:
                         (asset_id, timestamp, assessment.risk_level, assessment.risk_index,
                          f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                     )
+                    audit_action = "alert.opened"
                 else:
                     db.execute(
                         """UPDATE alerts
@@ -249,11 +355,25 @@ class Store:
                             active["id"],
                         ),
                     )
+                    audit_action = "alert.updated"
             else:
-                db.execute(
+                resolved = db.execute(
                     "UPDATE alerts SET status='RESOLVED', resolved_at=? WHERE asset_id=? AND status='ACTIVE'",
                     (timestamp, asset_id),
-                )
+                ).rowcount
+                if resolved:
+                    audit_action = "alert.resolved"
+            self._append_audit_event(
+                db,
+                occurred_at=timestamp,
+                request_id=request_id,
+                actor=actor,
+                action=audit_action,
+                entity_type="telemetry",
+                entity_id=str(cursor.lastrowid),
+                details={"asset_id": asset_id, "risk_index": assessment.risk_index,
+                         "risk_level": assessment.risk_level},
+            )
             return int(cursor.lastrowid)
 
     def list_alerts(self, active_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
@@ -289,3 +409,47 @@ class Store:
     def telemetry_count(self) -> int:
         with self.connection() as db:
             return int(db.execute("SELECT COUNT(*) FROM telemetry").fetchone()[0])
+
+    def telemetry_count_since(self, hours: int) -> int:
+        since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        with self.connection() as db:
+            return int(
+                db.execute("SELECT COUNT(*) FROM telemetry WHERE timestamp >= ?", (since,)).fetchone()[0]
+            )
+
+    def check_database(self) -> bool:
+        with self.connection() as db:
+            return db.execute("SELECT 1").fetchone()[0] == 1
+
+    def list_audit_events(
+        self,
+        *,
+        limit: int = 100,
+        entity_type: str | None = None,
+        entity_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM audit_events"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if entity_type:
+            clauses.append("entity_type = ?")
+            params.append(entity_type)
+        if entity_id:
+            clauses.append("entity_id = ?")
+            params.append(entity_id)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY occurred_at DESC, id DESC LIMIT ?"
+        params.append(limit)
+        with self.connection() as db:
+            rows = db.execute(query, params).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["details"] = json.loads(event.pop("details_json"))
+            events.append(event)
+        return events
+
+    def audit_event_count(self) -> int:
+        with self.connection() as db:
+            return int(db.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0])

@@ -29,7 +29,8 @@ PRIME is a single-instance operational monitoring reference application. The bro
 - `src/prime/api.py`: application factory, middleware, routes, and response mapping.
 - `src/prime/schemas.py`: Pydantic request and response models.
 - `src/prime/analytics.py`: pure condition-scoring functions and immutable assessment types.
-- `src/prime/database.py`: SQLite connection management, schema setup, seeding, reads, and writes.
+- `src/prime/database.py`: SQLite connection management, schema setup, seeding, reads, writes, and migration tracking.
+- `src/prime/monitoring.py`: fleet freshness, condition distribution, and operational metrics.
 - `web/index.html`: accessible dashboard structure and navigation.
 - `web/styles.css`: responsive design system and layout rules.
 - `web/app.js`: same-origin API client, state management, chart rendering, and UI interactions.
@@ -57,7 +58,11 @@ Append-oriented measurement history. Each row includes the original operational 
 
 ### `alerts`
 
-An event record with asset, created/updated timestamp, severity, risk index, title, description, active/resolved status, and resolution timestamp. The write path suppresses repeated active records for the same asset.
+An event record with asset, creation timestamp, severity, risk index, title, description, active/resolved status, and resolution timestamp. The write path updates an existing active event when new high/critical readings arrive, and resolves it after a later lower-risk reading.
+
+### `audit_events` and `schema_migrations`
+
+Schema version 2 adds an append-only audit trail for asset creation and telemetry/alert transitions. Each event includes UTC time, server-generated request ID, actor, action, entity identity, and minimal event details. SQLite triggers reject row updates and deletes. The schema migration registry and `PRAGMA user_version` make applied schema versions explicit.
 
 SQLite uses foreign keys, WAL journaling, a busy timeout, and a connection per operation. The Compose volume persists the database independently of the container lifecycle.
 
@@ -76,6 +81,7 @@ SQLite uses foreign keys, WAL journaling, a busy timeout, and a connection per o
 - Response headers include content-type sniffing protection, framing protection, a restrictive content security policy, and a permissions policy.
 - No browser code loads a remote script or font.
 - Docker runs as a non-root user, uses a persistent data volume, and disables privilege escalation.
+- Every response includes a server-generated `X-Request-ID`; request completion logs include the identifier, method, route, status, and duration. The audit write is committed in the same SQLite transaction as the corresponding asset/telemetry write.
 - The API has no built-in role model or organisation identity provider integration. Internet-facing deployments must add HTTPS, network restrictions, and the organisation's SSO/identity-aware proxy.
 
 ## Scaling boundary

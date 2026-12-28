@@ -31,7 +31,8 @@ Do not remove the named volume when stopping the service. Test restore procedure
 ## Alert behaviour
 
 - First HIGH/CRITICAL assessment for an asset opens an alert.
-- Further high/critical readings update the existing active alert's severity, risk index, title, and operator guidance rather than opening duplicate active records.
+- Further high/critical readings update the existing active alert's severity, risk index, title, operator guidance, and `updated_at` timestamp rather than opening duplicate active records.
+- The original `created_at` timestamp is preserved. A normal reading resolves the alert and stamps both `updated_at` and `resolved_at`.
 - A chronologically later reading below the HIGH threshold resolves the active alert.
 - Older timestamps are rejected with `409`; a producer should synchronise its clock and send records in chronological order.
 - Producers may send an `Idempotency-Key` header (8–128 letters, digits, dots, underscores, colons, or hyphens). Repeating the same key and payload within 24 hours returns the original telemetry record without a second write. Reusing the key with a different payload returns `409`.

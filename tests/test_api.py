@@ -97,6 +97,9 @@ def test_telemetry_creates_alert_and_later_normal_reading_resolves_it(client: Te
     assert resolved_reading.status_code == 202
     assert resolved_reading.json()["risk_level"] == "NORMAL"
     assert client.get("/api/v1/alerts?active_only=true").json()["total"] == 0
+    resolved_alert = client.get("/api/v1/alerts?active_only=false").json()["items"][0]
+    assert resolved_alert["status"] == "RESOLVED"
+    assert resolved_alert["updated_at"] == resolved_alert["resolved_at"]
     history = client.get("/api/v1/assets/TEST-01/history?hours=24")
     assert history.status_code == 200
     assert history.json()["total"] == 2
@@ -209,6 +212,7 @@ def test_repeated_high_risk_reading_updates_existing_alert(client: TestClient) -
     assert updated_alerts[0]["id"] == initial_id
     assert updated_alerts[0]["severity"] == "CRITICAL"
     assert updated_alerts[0]["risk_index"] == second.json()["risk_index"]
+    assert updated_alerts[0]["updated_at"] > updated_alerts[0]["created_at"]
 
 
 
@@ -226,9 +230,9 @@ def test_readiness_metrics_and_schema_migration(client: TestClient) -> None:
 
     store = client.app.state.store
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
 
 
 def test_audit_trail_captures_asset_telemetry_and_request_ids(client: TestClient) -> None:

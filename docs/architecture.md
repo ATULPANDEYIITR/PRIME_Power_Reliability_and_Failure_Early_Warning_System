@@ -59,11 +59,11 @@ Append-oriented measurement history. Each row includes the original operational 
 
 ### `alerts`
 
-An event record with asset, creation timestamp, severity, risk index, title, description, active/resolved status, and resolution timestamp. The write path updates an existing active event when new high/critical readings arrive, and resolves it after a later lower-risk reading.
+An event record with asset, creation timestamp, last-update timestamp, severity, risk index, title, description, active/resolved status, and resolution timestamp. The write path updates an existing active event when new high/critical readings arrive, and resolves it after a later lower-risk reading.
 
 ### `audit_events` and `schema_migrations`
 
-Schema version 2 adds an append-only audit trail for asset creation and telemetry/alert transitions. Each event includes UTC time, server-generated request ID, actor, action, entity identity, and minimal event details. SQLite triggers reject row updates and deletes. The schema migration registry and `PRAGMA user_version` make applied schema versions explicit.
+Schema versions 2–4 add an append-only audit trail, telemetry idempotency storage, and explicit alert last-update timestamps. Each event includes UTC time, server-generated request ID, actor, action, entity identity, and minimal event details. SQLite triggers reject row updates and deletes. The schema migration registry and `PRAGMA user_version` make applied schema versions explicit.
 
 SQLite uses foreign keys, WAL journaling, a busy timeout, and a connection per operation. The Compose volume persists the database independently of the container lifecycle.
 

@@ -161,6 +161,17 @@ class Store:
                 (3, "Add expiring telemetry idempotency keys", datetime.now(timezone.utc).isoformat()),
             )
             db.execute("PRAGMA user_version = 3")
+            current_version = 3
+        if current_version < 4:
+            alert_columns = {row["name"] for row in db.execute("PRAGMA table_info(alerts)")}
+            if "updated_at" not in alert_columns:
+                db.execute("ALTER TABLE alerts ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE alerts SET updated_at=created_at WHERE updated_at=''")
+            db.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version,description,applied_at) VALUES(?,?,?)",
+                (4, "Track alert last-update timestamps", datetime.now(timezone.utc).isoformat()),
+            )
+            db.execute("PRAGMA user_version = 4")
 
     def seed_demo(self) -> None:
         with self.connection() as db:
@@ -235,11 +246,11 @@ class Store:
                 )
             else:
                 db.execute(
-                    """INSERT INTO alerts(asset_id,created_at,severity,risk_index,title,description)
-                    VALUES(?,?,?,?,?,?)""",
-                    (asset["asset_id"], timestamp.isoformat(), assessment.risk_level,
-                     assessment.risk_index, f"{assessment.risk_level.title()} condition detected",
-                     assessment.recommendation),
+                    """INSERT INTO alerts(asset_id,created_at,updated_at,severity,risk_index,title,description)
+                    VALUES(?,?,?,?,?,?,?)""",
+                    (asset["asset_id"], timestamp.isoformat(), timestamp.isoformat(),
+                     assessment.risk_level, assessment.risk_index,
+                     f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                 )
 
     @staticmethod
@@ -372,18 +383,19 @@ class Store:
                 ).fetchone()
                 if not active:
                     db.execute(
-                        """INSERT INTO alerts(asset_id,created_at,severity,risk_index,title,description)
-                        VALUES(?,?,?,?,?,?)""",
-                        (asset_id, timestamp, assessment.risk_level, assessment.risk_index,
+                        """INSERT INTO alerts(asset_id,created_at,updated_at,severity,risk_index,title,description)
+                        VALUES(?,?,?,?,?,?,?)""",
+                        (asset_id, timestamp, timestamp, assessment.risk_level, assessment.risk_index,
                          f"{assessment.risk_level.title()} condition detected", assessment.recommendation),
                     )
                     audit_action = "alert.opened"
                 else:
                     db.execute(
                         """UPDATE alerts
-                        SET severity=?, risk_index=?, title=?, description=?
+                        SET updated_at=?, severity=?, risk_index=?, title=?, description=?
                         WHERE id=? AND status='ACTIVE'""",
                         (
+                            timestamp,
                             assessment.risk_level,
                             assessment.risk_index,
                             f"{assessment.risk_level.title()} condition detected",
@@ -394,8 +406,8 @@ class Store:
                     audit_action = "alert.updated"
             else:
                 resolved = db.execute(
-                    "UPDATE alerts SET status='RESOLVED', resolved_at=? WHERE asset_id=? AND status='ACTIVE'",
-                    (timestamp, asset_id),
+                    "UPDATE alerts SET status='RESOLVED', updated_at=?, resolved_at=? WHERE asset_id=? AND status='ACTIVE'",
+                    (timestamp, timestamp, asset_id),
                 ).rowcount
                 if resolved:
                     audit_action = "alert.resolved"

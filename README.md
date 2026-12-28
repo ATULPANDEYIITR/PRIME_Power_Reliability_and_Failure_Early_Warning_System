@@ -9,7 +9,7 @@ PRIME is a power-asset condition-monitoring application for operations teams. It
 - **Asset register:** register transformers, generators, turbines, inverters, feeders, and switchgear with rated capacity and voltage.
 - **Telemetry ingestion:** accept timestamped temperature, vibration, voltage, and load readings through a versioned JSON API.
 - **Condition scoring:** calculate a 0–100 rule-based risk index from weighted operating indicators and expose the contributing signals.
-- **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; resolve it when a later reading returns below that band.
+- **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; update its severity and last-activity timestamp as readings change; resolve it when a later reading returns below that band.
 - **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, a site-performance report, and an asset inspector.
 - **Operational reporting:** site and asset-class risk aggregation, telemetry-window volume, fleet exposure, and top-risk assets.
 - **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, WAL journaling, schema version migrations, and a 24-hour telemetry idempotency window.

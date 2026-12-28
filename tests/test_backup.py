@@ -24,7 +24,7 @@ def test_backup_uses_consistent_snapshot_and_passes_integrity_check(tmp_path) ->
     summary = backup_database(source, destination)
 
     assert summary["integrity"] == "ok"
-    assert summary["schema_version"] == 3
+    assert summary["schema_version"] == 4
     assert summary["asset_count"] == 1
     assert summary["audit_event_count"] == 1
     assert summary["size_bytes"] > 0

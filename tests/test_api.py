@@ -323,3 +323,44 @@ def test_invalid_idempotency_key_is_rejected(client: TestClient) -> None:
         headers={"Idempotency-Key": "bad"},
     )
     assert response.status_code == 422
+
+
+
+def test_fleet_report_aggregates_current_site_and_asset_type_state(client: TestClient) -> None:
+    make_asset(client)
+    other = client.post(
+        "/api/v1/assets",
+        json={
+            "asset_id": "GEN-02",
+            "name": "South generator",
+            "site": "South generation block",
+            "asset_type": "Generator",
+            "rated_capacity_mw": 150,
+            "rated_voltage_kv": 15.75,
+        },
+    )
+    assert other.status_code == 201
+    reading = client.post("/api/v1/telemetry", json=telemetry_payload())
+    assert reading.status_code == 202
+
+    response = client.get("/api/v1/reports/fleet?hours=24")
+    assert response.status_code == 200
+    report = response.json()
+    assert report["summary"]["asset_count"] == 2
+    assert report["summary"]["telemetry_count_in_window"] == 1
+    assert report["summary"]["at_risk_asset_count"] == 1
+    assert report["condition_distribution"]["CRITICAL"] == 1
+    assert report["condition_distribution"]["NO_DATA"] == 1
+    assert {group["name"] for group in report["by_site"]} == {
+        "Test substation",
+        "South generation block",
+    }
+    assert {group["name"] for group in report["by_asset_type"]} == {
+        "Transformer",
+        "Generator",
+    }
+    assert report["top_risk_assets"][0]["asset_id"] == "TEST-01"
+
+
+def test_fleet_report_validates_time_window(client: TestClient) -> None:
+    assert client.get("/api/v1/reports/fleet?hours=0").status_code == 422

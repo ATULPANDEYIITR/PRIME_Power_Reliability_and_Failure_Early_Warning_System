@@ -10,7 +10,8 @@ PRIME is a power-asset condition-monitoring application for operations teams. It
 - **Telemetry ingestion:** accept timestamped temperature, vibration, voltage, and load readings through a versioned JSON API.
 - **Condition scoring:** calculate a 0–100 rule-based risk index from weighted operating indicators and expose the contributing signals.
 - **Early-warning alerts:** create one active alert per asset while it remains in a high/critical band; resolve it when a later reading returns below that band.
-- **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, and an asset inspector.
+- **Fleet intelligence:** dashboard KPIs, risk trajectory, condition distribution, a ranked watchlist, recent alert activity, a site-performance report, and an asset inspector.
+- **Operational reporting:** site and asset-class risk aggregation, telemetry-window volume, fleet exposure, and top-risk assets.
 - **Persistence:** SQLite storage with foreign keys, transaction boundaries, busy timeout, WAL journaling, schema version migrations, and a 24-hour telemetry idempotency window.
 - **Auditability:** append-only, transactionally written asset/telemetry audit events with request correlation IDs.
 - **Operations and security:** optional HTTP Basic authentication, response security headers, input bounds, timestamp ordering, non-root Docker image, persistent container volume, health checks, and GitHub Actions CI.
@@ -133,6 +134,7 @@ All endpoints return JSON except the dashboard/static assets.
 | `GET` | `/api/v1/health` | Process liveness and service version. |
 | `GET` | `/api/v1/ready` | Database readiness check. |
 | `GET` | `/api/v1/metrics` | Fleet condition distribution, telemetry freshness, and operational counts. |
+| `GET` | `/api/v1/reports/fleet` | Time-window telemetry volume and current site/asset-class condition report. |
 | `GET` | `/api/v1/audit/events` | Bounded, filterable append-only change history. |
 | `GET` | `/api/v1/overview` | Fleet KPIs and top-risk assets. |
 | `GET` | `/api/v1/assets` | Asset list; optional `status=NORMAL\|WATCH\|HIGH\|CRITICAL`. |

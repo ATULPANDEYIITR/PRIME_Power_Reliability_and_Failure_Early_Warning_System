@@ -31,6 +31,7 @@ PRIME is a single-instance operational monitoring reference application. The bro
 - `src/prime/analytics.py`: pure condition-scoring functions and immutable assessment types.
 - `src/prime/database.py`: SQLite connection management, schema setup, seeding, reads, writes, and migration tracking.
 - `src/prime/monitoring.py`: fleet freshness, condition distribution, and operational metrics.
+- `src/prime/reports.py`: site, asset-class, and current fleet-risk aggregation.
 - `web/index.html`: accessible dashboard structure and navigation.
 - `web/styles.css`: responsive design system and layout rules.
 - `web/app.js`: same-origin API client, state management, chart rendering, and UI interactions.
@@ -87,3 +88,8 @@ SQLite uses foreign keys, WAL journaling, a busy timeout, and a connection per o
 ## Scaling boundary
 
 SQLite is used for a straightforward single-instance deployment. Before multi-instance or high-ingest deployment, migrate to a managed relational database, add connection pooling and retention/partition strategy, validate transaction contention, and run load tests against representative sampling rates. No such capacity is claimed by this repository.
+
+
+## Fleet reporting
+
+`GET /api/v1/reports/fleet?hours=24` provides a server-side report for a 1–720 hour telemetry window. Telemetry volume is counted within the selected window, while condition bands and risk rankings use the latest recorded reading for each registered asset. The response groups assets by site and asset type, identifies assets with no readings, and reports active alert totals. It does not infer missing values or synthesize observations.

@@ -21,6 +21,7 @@ from . import __version__
 from .analytics import AssetEnvelope, assess_condition
 from .database import Store
 from .monitoring import build_operational_metrics
+from .reports import build_fleet_report
 from .schemas import AssetCreate, HealthResponse, TelemetryCreate, TelemetryResponse
 
 logger = logging.getLogger("prime")
@@ -154,6 +155,10 @@ def create_app(store: Store | None = None, *, seed_demo: bool | None = None) -> 
     @application.get("/api/v1/metrics", tags=["operations"])
     def operational_metrics() -> dict[str, Any]:
         return build_operational_metrics(active_store, stale_after_minutes=stale_after_minutes)
+
+    @application.get("/api/v1/reports/fleet", tags=["reports"])
+    def fleet_report(hours: int = Query(default=24, ge=1, le=720)) -> dict[str, Any]:
+        return build_fleet_report(active_store, hours=hours)
 
     @application.get("/api/v1/audit/events", tags=["audit"])
     def audit_events(
